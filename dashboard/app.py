@@ -1,10 +1,12 @@
 import io
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
 st.set_page_config(
     page_title="Dasbor Kedai Hitam Putih",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded",
 )
 
 KARYAWAN_LIST = [
@@ -114,9 +116,11 @@ df_presensi = normalize_presensi(df_presensi)
 using_sample = True
 
 st.title("Dasbor Presensi & Penggajian — Kedai Hitam Putih")
+st.caption("Monitoring kehadiran, keterlambatan, potongan, dan kasbon karyawan secara interaktif.")
 
 with st.sidebar:
     st.header("Unggah Data CSV Ekspor")
+    st.caption("Format berkas: presensi_YYYY-MM.csv, pengajuan_YYYY-MM.csv, gaji_YYYY-MM.csv")
     up_presensi = st.file_uploader("presensi_YYYY-MM.csv", type=["csv"])
     up_pengajuan = st.file_uploader("pengajuan_YYYY-MM.csv", type=["csv"])
     up_gaji = st.file_uploader("gaji_YYYY-MM.csv", type=["csv"])
@@ -178,6 +182,8 @@ if pilihan_karyawan:
     df_p_filt = df_p_filt[df_p_filt["karyawan"].isin(pilihan_karyawan)]
     df_g_filt = df_g_filt[df_g_filt["employee_name"].isin(pilihan_karyawan)]
 
+st.divider()
+
 if df_p_filt.empty:
     st.info("Tidak ada data presensi untuk kombinasi filter bulan dan karyawan yang dipilih.")
 else:
@@ -201,33 +207,68 @@ else:
     k5.metric("Total Potongan", format_rp(total_potongan))
     k6.metric("Total Kasbon", format_rp(total_kasbon))
 
-    st.subheader("Keterlambatan Antar Karyawan")
-    telat_per_emp = (
-        df_p_filt[df_p_filt["status"] == "terlambat"]
-        .groupby("karyawan", as_index=False)["menit_telat"]
-        .sum()
-        .sort_values("menit_telat", ascending=False)
-    )
-    if telat_per_emp.empty:
-        st.info("Tidak ada catatan keterlambatan pada filter yang dipilih.")
-    else:
-        st.bar_chart(telat_per_emp.set_index("karyawan")["menit_telat"])
+    st.divider()
 
-    st.subheader("Tren Kehadiran Mingguan")
-    tren_mingguan = (
-        df_p_filt[df_p_filt["status"] == "hadir"]
-        .dropna(subset=["pekan"])
-        .groupby("pekan", as_index=False)["status"]
-        .count()
-        .rename(columns={"status": "jumlah_hadir"})
-        .sort_values("pekan")
-    )
-    if tren_mingguan.empty:
-        st.info("Tidak ada data kehadiran mingguan pada filter yang dipilih.")
-    else:
-        tren_mingguan["pekan_label"] = "Pekan " + tren_mingguan["pekan"].astype(int).astype(str)
-        st.line_chart(tren_mingguan.set_index("pekan_label")["jumlah_hadir"])
+    g1, g2 = st.columns(2)
 
+    with g1:
+        st.subheader("Keterlambatan Antar Karyawan")
+        telat_per_emp = (
+            df_p_filt[df_p_filt["status"] == "terlambat"]
+            .groupby("karyawan", as_index=False)
+            .agg(
+                total_menit_telat=("menit_telat", "sum"),
+                frekuensi_telat=("status", "count"),
+            )
+            .sort_values("total_menit_telat", ascending=False)
+        )
+        if telat_per_emp.empty:
+            st.info("Tidak ada catatan keterlambatan pada filter yang dipilih.")
+        else:
+            fig_telat = px.bar(
+                telat_per_emp,
+                x="karyawan",
+                y="total_menit_telat",
+                hover_data=["frekuensi_telat"],
+                labels={
+                    "karyawan": "Karyawan",
+                    "total_menit_telat": "Total Menit Telat",
+                    "frekuensi_telat": "Frekuensi Telat",
+                },
+                title="Akumulasi Menit Terlambat per Karyawan",
+            )
+            fig_telat.update_layout(margin=dict(t=40, b=20, l=10, r=10), height=340)
+            st.plotly_chart(fig_telat, use_container_width=True)
+
+    with g2:
+        st.subheader("Tren Kehadiran Mingguan")
+        tren_mingguan = (
+            df_p_filt[df_p_filt["status"] == "hadir"]
+            .dropna(subset=["pekan"])
+            .groupby("pekan", as_index=False)["status"]
+            .count()
+            .rename(columns={"status": "jumlah_hadir"})
+            .sort_values("pekan")
+        )
+        if tren_mingguan.empty:
+            st.info("Tidak ada data kehadiran mingguan pada filter yang dipilih.")
+        else:
+            tren_mingguan["pekan_label"] = "Pekan " + tren_mingguan["pekan"].astype(int).astype(str)
+            fig_tren = px.line(
+                tren_mingguan,
+                x="pekan_label",
+                y="jumlah_hadir",
+                markers=True,
+                labels={
+                    "pekan_label": "Pekan",
+                    "jumlah_hadir": "Jumlah Hadir",
+                },
+                title="Jumlah Kehadiran per Pekan",
+            )
+            fig_tren.update_layout(margin=dict(t=40, b=20, l=10, r=10), height=340)
+            st.plotly_chart(fig_tren, use_container_width=True)
+
+st.divider()
 st.subheader("Ringkasan Kasbon per Karyawan")
 if df_g_filt.empty:
     st.info("Data kasbon/gaji belum tersedia untuk filter yang dipilih.")
@@ -239,4 +280,8 @@ else:
         .sort_values("Total Kasbon", ascending=False)
     )
     kasbon_emp["Total Kasbon (Rp)"] = kasbon_emp["Total Kasbon"].apply(format_rp)
-    st.dataframe(kasbon_emp[["Karyawan", "Total Kasbon (Rp)"]], width="stretch", hide_index=True)
+    st.dataframe(
+        kasbon_emp[["Karyawan", "Total Kasbon (Rp)"]],
+        width="stretch",
+        hide_index=True,
+    )
